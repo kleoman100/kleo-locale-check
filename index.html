@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>KLEO · Locale Check</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;max-width:1080px;padding:4vw;color:#122f34;background:#f6f7f2;font:16px/1.5 system-ui,sans-serif}
+header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #becdc7;padding-bottom:18px;font-size:14px}
+b{letter-spacing:.13em}
+h1{font-size:clamp(32px,5vw,58px);letter-spacing:-.05em;line-height:1.04;margin:36px 0 12px}
+p{margin:0 0 24px;color:#496468}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:18px}
+label{font-weight:650}
+textarea{display:block;width:100%;height:220px;resize:vertical;border:1px solid #bccdc6;border-radius:12px;padding:16px;margin:9px 0;background:white;color:#163d42;font:14px/1.65 monospace}
+input{max-width:100%}
+button{border:1px solid #aebfb7;padding:9px 15px;border-radius:8px;font:inherit;color:inherit;background:transparent;cursor:pointer}
+button:hover{background:#e2ede7}
+#run{background:#095a51;color:white;border-color:#095a51;font-weight:650}
+nav{margin:22px 0 28px;justify-content:flex-start}
+h2{font-size:22px;margin:0}
+section{background:white;border:1px solid #d0dad4;padding:20px;border-radius:14px}
+article{border-top:1px solid #e0e7e4;padding:12px 0;display:grid;grid-template-columns:116px 1fr;gap:8px;overflow-wrap:anywhere}
+strong{color:#973b21;font-size:14px}
+code{white-space:pre-wrap}
+small{display:block;margin:20px 0;color:#446266}
+#results{margin-top:12px}
+</style>
+<header><b>KLEO / LOCALE CHECK</b><span>Offline · No uploads</span></header>
+<h1>Check your translations.</h1>
+<p>Paste two JSON objects or open local files. Try the booking example below to see four common errors.</p>
+<main>
+<div><label for="a">Source language</label><textarea id="a" spellcheck="false"></textarea><input type="file" id="fa" accept=".json" aria-label="Open source JSON"></div>
+<div><label for="b">Translation</label><textarea id="b" spellcheck="false"></textarea><input type="file" id="fb" accept=".json" aria-label="Open translation JSON"></div>
+</main>
+<nav><button id="run">Check translations →</button><button id="sample">Broken example</button><button id="fixed">Correct example</button><button id="clear">Clear</button></nav>
+<section><div class="row"><h2 id="status" role="status"></h2><button id="save">Download report</button></div><div id="results"></div></section>
+<small>Nested JSON with string values only. Checks simple {name} and {{name}} tokens. Empty objects are ignored. Duplicate keys use the last value here. Use the Python CLI to reject duplicates. Reports include key paths, not translation text. Review paths before sharing.</small>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const source = {booking:{welcome:"Welcome, {{name}}",nights:"{count} nights",cancel:"Cancel",save:"Save"}};
+const broken = {booking:{welcome:"Καλώς ήρθες, {{user}}",nights:" ",save:"Αποθήκευση",old:"Παλιό"}};
+const correct = {booking:{welcome:"Καλώς ήρθες, {{name}}",nights:"{count} νύχτες",cancel:"Ακύρωση",save:"Αποθήκευση"}};
+const hints = {missing:"Add this key to the translation.",extra:"Check whether this key is obsolete.",blank:"Provide a non-empty translation.",placeholder:"Match token names, brace style and counts."};
+let report = [];
+function flatten(obj, path="", out=new Map()) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw Error();
+  for (const [k,v] of Object.entries(obj)) {
+    const p = path + "/" + k.replaceAll("~","~0").replaceAll("/","~1");
+    if (typeof v === "string") out.set(p,v);
+    else flatten(v,p,out);
+  }
+  return out;
+}
+function tokens(s) {
+  return JSON.stringify(Array.from(s.matchAll(/\{\{\s*([\p{L}\p{N}_.]+)\s*\}\}|\{([\p{L}\p{N}_.]+)\}/gu), m=>m[1]?"double:"+m[1]:"single:"+m[2]).sort());
+}
+function reset(message) {
+  $("results").replaceChildren();
+  $("status").textContent=message;
+  $("save").disabled=true;
+  report=[];
+}
+function run() {
+  reset("");
+  let a,b;
+  try { a=flatten(JSON.parse($("a").value)); }
+  catch { return reset("Check source JSON and value types."); }
+  try { b=flatten(JSON.parse($("b").value)); }
+  catch { return reset("Check translation JSON and value types."); }
+  for(const path of [...new Set([...a.keys(),...b.keys()])].sort()) {
+    const issue=!b.has(path)?"missing":!a.has(path)?"extra":
+      a.get(path).trim()&&!b.get(path).trim()?"blank":
+      tokens(a.get(path))!==tokens(b.get(path))?"placeholder":null;
+    if(issue) report.push({path,issue});
+  }
+  $("status").textContent=report.length ? report.length+(report.length===1?" issue":" issues") : "No differences detected";
+  $("save").disabled=false;
+  for(const item of report.slice(0,200)) {
+    const row=document.createElement("article");
+    for(const [tag,value] of [["strong",item.issue],["code",item.path]]) {
+      const el=document.createElement(tag);
+      el.textContent=value;
+      row.append(el);
+    }
+    const tip=document.createElement("span");
+    tip.style.gridColumn="2";
+    tip.textContent=hints[item.issue];
+    row.append(tip);
+    $("results").append(row);
+  }
+  if(report.length>200) $("results").append("Showing 200 issues. Download the full report for the rest.");
+}
+function example(target) {
+  for(const id of ["a","b"]) {
+    $("f"+id).value="";
+    $(id).value=target?JSON.stringify(id==="a"?source:target,null,2):"";
+  }
+  if(target) run(); else reset("Ready for JSON");
+}
+for(const id of ["a","b"]) {
+  $(id).oninput=()=>{ $("f"+id).value=""; reset("Run the check again"); };
+  $("f"+id).onchange=async e=>{
+    const f=e.target.files[0];
+    if(!f) return;
+    $(id).value="";
+    reset("Reading file…");
+    try {
+      const text=await f.text();
+      if(e.target.files[0]!==f) return;
+      $(id).value=text;
+      reset("Ready to check");
+    } catch { reset("Could not read the file."); }
+  };
+}
+$("run").onclick=run;
+$("sample").onclick=()=>example(broken);
+$("fixed").onclick=()=>example(correct);
+$("clear").onclick=()=>example(null);
+$("save").onclick=()=>{
+  const link=document.createElement("a");
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:"application/json"}));
+  link.download="kleo-report.json";
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
+example(broken);
+</script>
+</html>
